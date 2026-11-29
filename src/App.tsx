@@ -26,6 +26,8 @@ import {
 import { samples } from './lib/samples'
 
 const MAX_TEXT_LENGTH = 20_000
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+const SUPPORTED_FILE_EXTENSIONS = new Set(['txt', 'md', 'pdf', 'doc', 'docx', 'rtf'])
 
 function App() {
   const [activeSampleId, setActiveSampleId] = useState<string | null>(null)
@@ -81,20 +83,48 @@ function App() {
 
   async function loadFile(file?: File) {
     if (!file) return
-    if (!file.name.toLowerCase().endsWith('.txt')) {
-      setError('Please choose a plain-text .txt file.')
+    const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
+    if (!SUPPORTED_FILE_EXTENSIONS.has(extension)) {
+      setError('Choose a .txt, .md, .pdf, .doc, .docx, or .rtf file.')
+      setPhase('error')
       return
     }
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+      setError('This file is too large. Please choose a file under 10 MB.')
+      setPhase('error')
+      return
+    }
+
     try {
-      const text = await file.text()
+      let text: string
+      if (extension === 'txt' || extension === 'md') {
+        text = await file.text()
+      } else {
+        const { readFromFile, to_text } = await import('@transkripid/document-ocr')
+        const document = await readFromFile(file, {
+          maxDocumentBytes: MAX_FILE_SIZE_BYTES,
+          maxPartBytes: MAX_FILE_SIZE_BYTES,
+        })
+        text = to_text(document)
+      }
+
+      if (!text.trim()) {
+        setError(extension === 'pdf'
+          ? 'No selectable text was found. This may be a scanned PDF; run OCR first or paste the text.'
+          : 'No readable text was found in that file.')
+        setPhase('error')
+        return
+      }
       if (text.length > MAX_TEXT_LENGTH) {
         setError('This document is too long. Please keep it under 20,000 characters.')
+        setPhase('error')
         return
       }
       updateSource(text)
       setActiveSampleId(null)
     } catch {
-      setError('We couldn’t read that file. Please try another .txt file.')
+      setError('We couldn’t read that file. Check that it isn’t damaged or password-protected, then try again.')
+      setPhase('error')
     }
   }
 
@@ -285,10 +315,10 @@ function App() {
             />
             <div className="editor-footer">
               <button className="upload-button" onClick={() => fileInput.current?.click()} type="button">
-                <Paperclip size={14} /> Upload .txt
+                <Paperclip size={14} /> Upload file
               </button>
-              <input accept=".txt,text/plain" aria-hidden="true" className="visually-hidden" onChange={handleFileChange} ref={fileInput} tabIndex={-1} type="file" />
-              <span>or drop a file here</span>
+              <input accept=".txt,.md,.pdf,.doc,.docx,.rtf,text/plain,text/markdown,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/rtf,text/rtf" aria-hidden="true" className="visually-hidden" onChange={handleFileChange} ref={fileInput} tabIndex={-1} type="file" />
+              <span>TXT, MD, PDF, DOC, DOCX, RTF · or drop a file</span>
             </div>
           </div>
 
@@ -300,7 +330,7 @@ function App() {
           <p className="privacy-caption"><ShieldCheck size={13} /> We don’t save your discharge note.</p>
         </aside>
 
-        <section className="output-column" aria-label="Your care plan">
+        <section className="output-column" aria-label="Your care plan" aria-busy={phase === 'loading'}>
           <div className="section-heading">
             <div>
               <span className="step-label">STEP 02</span>
@@ -308,7 +338,7 @@ function App() {
             </div>
             {result && <button className="icon-action" onClick={() => window.print()} title="Print care plan" type="button"><ArrowDownToLine size={17} /></button>}
           </div>
-          <p className="section-description">A simple guide to what comes next.</p>
+          {phase !== 'loading' && <p className="section-description">A simple guide to what comes next.</p>}
 
           {phase === 'loading' && <LoadingState />}
           {phase === 'error' && !result && <div className="empty-state"><span className="empty-icon"><AlertCircle size={22} /></span><strong>We couldn’t make your care plan</strong><p>{error}</p><span>Check your note and try again.</span></div>}
@@ -434,10 +464,12 @@ function ChatPanel({
 
 function LoadingState() {
   return (
-    <div className="loading-state" aria-live="polite">
-      <div className="loading-header"><span className="loading-orb"><Sparkles size={20} /></span><span><strong>Putting your care plan together</strong><small>Reading your note and finding the important details…</small></span></div>
-      <div className="skeleton-card"><span className="skeleton-line short" /><span className="skeleton-line" /><span className="skeleton-line medium" /></div>
-      <div className="skeleton-card"><span className="skeleton-line short" /><span className="skeleton-line medium" /></div>
+    <div className="loading-state" role="status" aria-live="polite">
+      <span className="loading-indicator"><LoaderCircle className="spin" size={22} /></span>
+      <strong>Your care plan is on its way</strong>
+      <p>Reading your note and organizing the next steps.</p>
+      <span className="loading-progress" aria-hidden="true"><span /></span>
+      <small>Medications · follow-up care · warning signs</small>
     </div>
   )
 }

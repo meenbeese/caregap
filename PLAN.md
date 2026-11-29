@@ -323,7 +323,7 @@ type State = {
 
 ### 8.2 Component notes
 
-- **`SamplePicker`** — three cards with title + 1-line description. Also a `<textarea>` + drag-drop zone for paste/upload (`.txt` only; `.pdf` is a stretch goal).
+- **Sample picker and uploader** — three cards with title + 1-line description, a `<textarea>`, and file upload/drop support for `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, and `.rtf`. Extract document text in the browser; scanned PDFs without a text layer require OCR before upload.
 - **`SourcePane`** — `<pre>`-style scrollable text, monospace, subtle background. Auto-scrolls to keep the two panes aligned on selection.
 - **`OutputPane`** — three stacked sections:
   - `Summary` card with a reading-level badge

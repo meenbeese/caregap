@@ -215,6 +215,26 @@ button { color: inherit; }
 .empty-state strong { color: #415149; font: 700 13px var(--heading); }
 .empty-state p { max-width: 280px; margin: 8px 0 0; color: #8a948e; font-size: 11px; line-height: 1.6; }
 .empty-state > span:last-child:not(.empty-icon) { margin-top: 8px; color: #9aa39e; font-size: 10px; }
+.loading-state {
+  min-height: 278px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 22px;
+  border: 1px solid #e5ece6;
+  border-radius: 12px;
+  background: linear-gradient(155deg, #fbfdfb 0%, #f4f8f5 100%);
+  text-align: center;
+}
+.loading-indicator { display: grid; width: 46px; height: 46px; margin-bottom: 3px; place-items: center; border: 1px solid #dce9df; border-radius: 15px; color: var(--green); background: white; box-shadow: 0 4px 12px rgba(39, 100, 81, 0.07); }
+.loading-state > strong { color: #34483d; font: 700 14px/1.35 var(--heading); }
+.loading-state > p { max-width: 250px; margin: 0; color: #7e8b83; font-size: 11px; line-height: 1.55; }
+.loading-progress { position: relative; display: block; width: min(220px, 100%); height: 4px; margin-top: 6px; overflow: hidden; border-radius: 5px; background: #e5ede7; }
+.loading-progress > span { position: absolute; inset: 0 auto 0 -38%; width: 38%; border-radius: inherit; background: #78a58c; animation: loading-sweep 1.7s ease-in-out infinite; }
+.loading-state > small { color: #9aa79f; font-size: 9px; letter-spacing: 0.1px; }
+@keyframes loading-sweep { 0% { transform: translateX(0); } 100% { transform: translateX(365%); } }
 .result-content { display: grid; gap: 11px; padding-top: 2px; }
 .cache-notice { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; border: 1px solid #e9dfc9; border-radius: 8px; color: #786641; background: #fbf8ef; font-size: 10px; line-height: 1.4; }
 .cache-notice svg { flex: 0 0 15px; color: #a1834a; }
@@ -292,6 +312,9 @@ button { color: inherit; }
 .footer-dot { margin: 0 5px; color: #c1c8c3; }
 .spin { animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spin, .loading-progress > span { animation: none; }
+}
 
 @media (max-width: 850px) {
   .app-shell { width: min(680px, calc(100% - 36px)); }

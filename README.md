@@ -19,6 +19,8 @@ bun run dev
 
 The sample care plans and prepared questions work without API credentials. To enable live simplification and Q&A, copy `.env.example` to `.env.local` and set `IBM_API_KEY`, `WATSONX_PROJECT_ID`, `WATSONX_URL`, and `WATSONX_MODEL_ID`. Use a model ID available to your watsonx.ai project and the URL for its region. Keep these values server-side; never add them to `VITE_*` variables.
 
+You can paste a note or upload `.txt`, `.md`, `.pdf`, `.doc`, `.docx`, or `.rtf` files. File text is extracted in the browser; only the extracted text is sent to the API when you request a care plan or ask a question. Scanned PDFs without a selectable text layer need OCR before upload. Files are limited to 10 MB and extracted notes to 20,000 characters.
+
 The `/api/simplify` and `/api/ask` endpoints are Vercel serverless functions. Use `vercel dev` to exercise them locally; Vite's development server serves the frontend but does not execute Vercel functions.
 
 ## Build

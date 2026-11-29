@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { Disclaimer, SimplifyResponseSchema } from '../src/lib/types'
-import { callGranite, failModelRequest, guardRequest, stripFences } from '../server/ibm'
+import { Disclaimer, SimplifyResponseSchema } from '../src/lib/types.js'
+import { callGranite, failModelRequest, guardRequest, stripFences } from '../server/ibm.js'
 
 const SIMPLIFY_SYSTEM = `You are a patient-education assistant. Rewrite clinical discharge instructions in clear, plain language suitable for about a 6th-grade reading level.
 
@@ -49,8 +49,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Retry once when the model returns invalid JSON or a response outside the contract.
       }
     }
-    failModelRequest(res)
-  } catch {
-    failModelRequest(res)
+    failModelRequest(res, new Error('Model returned invalid output twice.'))
+  } catch (error) {
+    failModelRequest(res, error)
   }
 }

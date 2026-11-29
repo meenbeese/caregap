@@ -174,7 +174,7 @@ function App() {
           body: JSON.stringify({
             rawText,
             question: cleanQuestion,
-            history: nextChat.slice(0, -1).map(({ role, content }) => ({ role, content })),
+            history: nextChat.slice(0, -1).slice(-12).map(({ role, content }) => ({ role, content })),
           }),
           signal: AbortSignal.timeout(30_000),
         })

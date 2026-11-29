@@ -93,7 +93,10 @@ export async function callGranite(
     }),
     signal: AbortSignal.timeout(20_000),
   })
-  if (!response.ok) throw new Error(`watsonx request failed (${response.status}).`)
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 600)
+    throw new Error(`watsonx request failed (${response.status}): ${detail}`)
+  }
 
   const result = WatsonxResponseSchema.parse(await response.json())
   return result.choices[0].message.content
@@ -103,6 +106,7 @@ export function stripFences(value: string) {
   return value.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
 }
 
-export function failModelRequest(res: VercelResponse) {
+export function failModelRequest(res: VercelResponse, error?: unknown) {
+  if (error) console.error('[model_unavailable]', error instanceof Error ? error.message : error)
   res.status(502).json({ error: 'model_unavailable', detail: 'The care plan service is temporarily unavailable.' })
 }

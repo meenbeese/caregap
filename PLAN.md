@@ -1,14 +1,14 @@
 # CareGap — Technical Implementation Document
 
 > **Patient Handoff Summarizer** | IBM SkillsBuild AI Experiential Learning Lab
-> Stack: React + Vite, IBM Granite (watsonx.ai), optional watsonx Assistant, deployed static
+> Stack: React + Vite + TypeScript, IBM watsonx.ai Runtime on IBM Cloud, Mistral Small 3.1, Vercel
 > Build target: working MVP in one day
 
 ---
 
 ## 1. Overview
 
-CareGap transforms dense hospital discharge summaries into plain-language summaries, an actionable "what to do next" checklist, and a grounded Q&A chatbot. The UI is a **two-pane comparison**: raw clinical text on the left, patient-friendly output on the right.
+CareGap transforms dense hospital discharge summaries into plain-language summaries, an actionable "what to do next" checklist, and a grounded Q&A chatbot. The UI presents the patient-friendly plan alongside the original clinical text. The live model is **Mistral Small 3.1** (`mistralai/mistral-small-3-1-24b-instruct-2503`), called through **IBM watsonx.ai Runtime on IBM Cloud**. **Vercel** hosts the frontend and runs the API functions.
 
 **Core user flow:**
 
@@ -51,16 +51,16 @@ CareGap transforms dense hospital discharge summaries into plain-language summar
                                     └───────────────┬────────────────┘
                                                     │
                                     ┌───────────────▼────────────────┐
-                                    │  IBM watsonx.ai                 │
-                                    │  Granite model (chat endpoint)  │
+                                    │  IBM watsonx.ai Runtime         │
+                                    │  Mistral Small 3.1 chat model   │
                                     └─────────────────────────────────┘
 ```
 
 **Key decisions:**
 - **Proxy layer required** — never expose the IBM API key in the browser. A 30-line serverless function is enough.
 - **No vector DB in MVP** — discharge notes are short (<5k tokens). Pass the full document in every chat call as context. RAG is a stretch goal / writeup talking point.
-- **Structured output via JSON mode** — ask Granite to return strict JSON; validate with Zod; fall back to cached sample if parsing fails.
-- **watsonx Assistant is optional** — if time is short, the custom chat UI + Granite call satisfies "grounded Q&A." Mention Assistant integration in the writeup as the production path.
+- **Structured output via prompts and validation** — ask the model to return JSON, strip code fences, validate with Zod, and retry once when output is invalid. Sample plans are cached as a fallback if the live API fails.
+- **watsonx Assistant is optional and not integrated** — the current custom chat UI calls `/api/ask`, which uses watsonx.ai Runtime and checks model citations against the source note.
 
 ---
 
@@ -68,50 +68,39 @@ CareGap transforms dense hospital discharge summaries into plain-language summar
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Framework | React 18 + Vite + TypeScript | Fast dev server, trivial static deploy |
-| Styling | Tailwind CSS + shadcn/ui | Polished UI in hours, not days |
-| Icons | lucide-react | Ships with shadcn |
+| Framework | React 19 + Vite + TypeScript | Frontend is built as a Vite app |
+| Styling | Custom CSS | Responsive styles in `src/index.css` |
+| Icons | lucide-react | Used directly by the app |
 | State | React `useState` / `useReducer` | No Redux needed |
 | API client | `fetch` wrapped in a typed helper | Keep it simple |
-| Validation | Zod | Validate Granite JSON output |
-| Backend | Vercel serverless function (`/api/*`) or Express | Holds API key |
-| Model | `ibm/granite-3-8b-instruct` (or current Granite chat model on watsonx.ai) | Confirm exact model ID in your account |
-| Auth (IBM) | IAM API key → bearer token exchange | Token cached server-side ~50 min |
-| PDF export (stretch) | `jspdf` or browser print stylesheet | Print CSS is the 10-minute version |
+| Validation | Zod | Validate model output and API requests |
+| Backend | Vercel serverless functions (`/api/*`) | Keep IBM credentials server-side |
+| Model | `mistralai/mistral-small-3-1-24b-instruct-2503` | Available to the configured watsonx.ai project |
+| IBM service | watsonx.ai Runtime on IBM Cloud | WML instance is associated with the project |
+| Auth (IBM) | IBM Cloud IAM API key → bearer token exchange | Token cached server-side |
+| Hosting | Vercel | Serves the frontend and API functions |
+| Print | Browser print stylesheet | Print-ready care plan; no PDF library required |
 
 ---
 
-## 4. Repository Layout
+## 4. Current Repository Layout
 
 ```
 caregap/
 ├── api/
-│   ├── simplify.ts        # POST /api/simplify
 │   ├── ask.ts             # POST /api/ask
-│   └── _ibm.ts            # shared: IAM token + watsonx call
-├── public/
-│   └── samples/
-│       ├── cardiac.json
-│       ├── diabetes.json
-│       └── postop.json
+│   └── simplify.ts        # POST /api/simplify
+├── server/
+│   └── ibm.ts             # IBM IAM token + watsonx.ai request
 ├── src/
-│   ├── App.tsx
-│   ├── main.tsx
-│   ├── components/
-│   │   ├── SamplePicker.tsx
-│   │   ├── SourcePane.tsx
-│   │   ├── OutputPane.tsx
-│   │   ├── ChecklistSection.tsx
-│   │   ├── ChatPanel.tsx
-│   │   └── LoadingSkeleton.tsx
-│   ├── lib/
-│   │   ├── api.ts         # typed client for /api/*
-│   │   ├── types.ts       # Zod schemas + TS types
-│   │   └── prompts.ts     # prompt templates (shared w/ server)
-│   └── styles.css
-├── .env.local             # IBM_API_KEY, WATSONX_PROJECT_ID, WATSONX_URL (server only)
-├── package.json
-└── README.md
+│   ├── App.tsx            # UI and client-side flow
+│   ├── index.css          # Responsive and print styles
+│   └── lib/
+│       ├── samples.ts     # Synthetic examples and cached answers
+│       └── types.ts       # Zod schemas and TypeScript types
+├── .env.example           # Server-side IBM configuration template
+├── README.md
+└── package.json
 ```
 
 ---
@@ -133,7 +122,7 @@ caregap/
 }
 ```
 
-`cachedResult` and `cachedQA` are pre-generated once during development and committed. **This is your demo insurance** — if the API fails during judging, you flip to cache silently.
+`cachedResult` and `cachedQA` are stored with the three synthetic examples in `src/lib/samples.ts`. If live simplification fails for an unchanged sample, the UI shows its prepared care plan. Prepared sample questions also use cached answers.
 
 ### 5.2 Request: `POST /api/simplify`
 
@@ -261,14 +250,14 @@ async function getIamToken(): Promise<string> {
   return cachedToken.token;
 }
 
-export async function callGranite(system: string, user: string, maxTokens = 1500) {
+export async function callWatsonx(system: string, user: string, maxTokens = 1500) {
   const token = await getIamToken();
   const url = `${process.env.WATSONX_URL}/ml/v1/text/chat?version=2024-05-31`;
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model_id: "ibm/granite-3-8b-instruct", // verify in your account
+      model_id: process.env.WATSONX_MODEL_ID, // mistralai/mistral-small-3-1-24b-instruct-2503
       project_id: process.env.WATSONX_PROJECT_ID,
       messages: [
         { role: "system", content: system },
@@ -276,7 +265,6 @@ export async function callGranite(system: string, user: string, maxTokens = 1500
       ],
       max_tokens: maxTokens,
       temperature: 0.2,
-      response_format: { type: "json_object" }, // if supported by your model/version
     }),
   });
   if (!res.ok) throw new Error(`watsonx ${res.status}: ${await res.text()}`);
@@ -285,7 +273,7 @@ export async function callGranite(system: string, user: string, maxTokens = 1500
 }
 ```
 
-> ⚠️ **Verify endpoint/model specifics** in your watsonx.ai project before building — the `response_format` field and exact model ID vary by Granite version. If `response_format` isn't supported, rely on the prompt + fence-stripping + retry path.
+> The current implementation relies on prompt instructions, fence stripping, Zod validation, and one retry; it does not request JSON mode. Confirm `WATSONX_MODEL_ID` is available to the associated project when changing models.
 
 ### 7.2 `api/simplify.ts`
 
@@ -294,7 +282,7 @@ export default async function handler(req, res) {
   const { rawText } = req.body;
   if (!rawText || rawText.length > 20_000) return res.status(400).json({ error: "invalid input" });
   try {
-    const raw = await callGranite(SIMPLIFY_SYSTEM, SIMPLIFY_USER(rawText));
+    const raw = await callWatsonx(SIMPLIFY_SYSTEM, SIMPLIFY_USER(rawText));
     const parsed = SimplifySchema.parse(JSON.parse(stripFences(raw)));
     res.json(parsed);
   } catch (e) {
@@ -311,7 +299,7 @@ Same pattern; build the document block into the system prompt, append `history` 
 
 - Add a simple in-memory per-IP counter (5 req/min) — enough for a demo.
 - Cap `rawText` at 20k chars.
-- Add a fixed response header `X-Content-Source: granite` for the writeup's transparency point.
+- The API currently sets `X-Content-Source: granite`, a legacy value from the initial Granite configuration. Update this header to match the configured model or provider before presenting it as model attribution.
 
 ---
 
@@ -359,8 +347,8 @@ type State = {
 
 | Time | Task |
 |---|---|
-| **0:00–0:30** | Scaffold Vite + Tailwind + shadcn. Deploy empty app to Vercel to prove the pipeline. |
-| **0:30–1:30** | Backend: `_ibm.ts` token + Granite call. Test with `curl` against a hardcoded discharge note. Iterate prompts until JSON is stable across 3 runs. |
+| **0:00–0:30** | Scaffold Vite and React. The current app uses custom CSS rather than Tailwind or shadcn/ui. |
+| **0:30–1:30** | Backend: IBM IAM token + watsonx.ai Runtime chat call. Test with `curl` against a synthetic discharge note. |
 | **1:30–3:00** | Frontend shell: two-pane layout, sample picker, loading states. Wire `/api/simplify`. |
 | **3:00–4:00** | `ChecklistSection` + chat panel + `/api/ask`. Hover-highlight. |
 | **4:00–4:30** | Generate and commit `cachedResult` / `cachedQA` for all 3 samples. Wire cache fallback. |
@@ -368,7 +356,7 @@ type State = {
 | **5:30–6:30** | Write the 1-page rubric-mapped submission doc + record the 2-min demo video. |
 | **6:30–7:00** | Buffer / submit early. |
 
-**Cut-lines if behind schedule, in order:** PDF export → chat `history` support → hover-highlight → 3rd sample → watsonx Assistant integration.
+**Original cut-lines if behind schedule:** PDF export → chat `history` support → hover-highlight → 3rd sample → watsonx Assistant integration. The implemented app includes the print stylesheet, chat history, highlighting, and three samples; watsonx Assistant remains a stretch goal.
 
 ---
 
@@ -386,10 +374,10 @@ type State = {
 
 | Criterion | What to say |
 |---|---|
-| **Completeness & feasibility (5)** | Working end-to-end demo; named IBM products with explicit roles: Granite = generation, watsonx.ai = inference/orchestration, Bob = pair-programmer during build. Grounded JSON contract with validation + cache fallback. |
+| **Completeness & feasibility (5)** | Working end-to-end demo; IBM Cloud IAM authenticates server-side requests, and IBM watsonx.ai Runtime serves Mistral Small 3.1 for generation. Vercel hosts the frontend and API functions. Grounded JSON contract with validation + sample cache fallback. |
 | **Creativity & innovation (5)** | Not a chatbot wrapper — targets a measurable clinical outcome (readmission reduction) with a comprehension-score evaluation plan and hover-linked provenance between source and output. |
 | **Design & usability (5)** | Two-pane diff view, hover-highlight provenance, suggested questions, print-ready care plan, 6th-grade reading-level badge. Designed for a low-health-literacy, post-hospital user. |
-| **Effectiveness & efficiency (5)** | Addresses a high-priority problem (avoidable readmissions cost ~$17B/yr in the US). Measurable: pre/post comprehension quiz, 30-day readmission rate. Scales: FHIR integration for EHR ingestion, Granite translation for multi-language, watsonx Assistant for production chat. |
+| **Effectiveness & efficiency (5)** | Addresses a high-priority problem. Proposed measures: pre/post comprehension quiz and 30-day readmission rate. Possible extensions: FHIR ingestion, multilingual generation with a suitable watsonx.ai model, and watsonx Assistant integration for production chat. |
 
 ---
 
@@ -398,7 +386,7 @@ type State = {
 - **True RAG**: chunk the document, embed via watsonx embeddings, retrieve top-k for each question. Reduces token cost and improves grounding on long notes.
 - **watsonx Assistant integration**: replace custom chat UI; use Assistant actions to call `/api/ask` as a custom extension.
 - **FHIR ingestion**: pull `DocumentReference` resources directly from an EHR sandbox.
-- **Multilingual output**: Granite translation to Spanish/Chinese for LEP patients.
+- **Multilingual output**: use a watsonx.ai model with validated Spanish/Chinese capabilities for limited-English-proficiency patients.
 - **Clinician review loop**: flag low-confidence summaries for nurse review before patient delivery.
 - **Evaluation harness**: 20 synthetic notes × comprehension quiz → report comprehension lift.
 
@@ -406,14 +394,18 @@ type State = {
 
 ## 13. Definition of Done
 
-- [ ] 3 synthetic samples load and produce valid `SimplifyResponse`
-- [ ] Chat answers 2 suggested questions per sample correctly with `grounded=true`
-- [ ] Cache fallback works when `/api/*` returns 502 (verified by temporarily breaking the API key)
-- [ ] Disclaimer banner visible on every screen
-- [ ] Deployed URL works in an incognito window on a fresh device
-- [ ] 2-minute demo video recorded showing: sample select → simplify → checklist → chat → hover-highlight
-- [ ] 1-page submission doc with the §11 rubric table
+- [x] Three synthetic samples and prepared cached plans/questions are included.
+- [x] Production `/api/simplify` and `/api/ask` smoke-tested with synthetic input; both returned HTTP 200 with valid output and a source citation.
+- [x] Disclaimer banner and per-plan disclaimer are implemented.
+- [x] Demo polish implemented: medication source highlighting, suggested questions, reading-level badge, copy, and print stylesheet.
+- [ ] Verify each sample live and confirm end-to-end response time is under 8 seconds.
+- [ ] Verify sample cache fallback by making the live API fail.
+- [ ] Check the deployed URL in an incognito window on a fresh device.
+- [ ] Record a 2-minute demo video showing sample selection → simplify → checklist → chat → source highlight.
+- [ ] Create the one-page rubric-mapped submission write-up from §11.
+
+Local build and lint checks could not be completed in the current development environment because installed native Vite/Oxlint bindings fail macOS code-signature validation. The production API smoke tests above passed.
 
 ---
 
-**Ship it.** The differentiator between this and every other team's chatbot is the **hover-linked provenance** + **cache fallback** + **rubric-mapped writeup**. Those three are cheap and make the submission read as engineered rather than prompted.
+**Submission focus:** demonstrate the working IBM watsonx.ai Runtime integration, source-grounded answers, medication-to-source highlighting, and cached sample fallback. Finish the video and rubric-mapped write-up before submission.
